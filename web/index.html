@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phantomstau – 3D-Ringstraße (OV-Modell)</title>
+<style>
+  :root { --panel: rgba(255,255,255,0.92); --ink: #1d2329; --muted: #5b6670; --accent: #1a7f4b; --bad: #b3261e; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .panel { position: fixed; background: var(--panel); border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,0.15); backdrop-filter: blur(6px); }
+  #controls { top: 12px; left: 12px; width: 300px; padding: 14px 16px; max-height: calc(100% - 24px); overflow-y: auto; }
+  h1 { font-size: 15px; margin: 0 0 2px; }
+  .sub { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+  .row { margin: 10px 0; }
+  .row label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; }
+  .row label span { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--accent); }
+  .row .hint { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 6px 0; }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  button { font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid #c9d0d6; background: #fff; border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.active { background: #e7f3ec; border-color: var(--accent); }
+  .seg { display: flex; gap: 4px; }
+  .seg button { flex: 1; padding: 5px 4px; font-size: 12px; }
+  hr { border: none; border-top: 1px solid #e3e6e9; margin: 12px 0; }
+  #hud { top: 12px; right: 12px; width: 270px; padding: 12px 14px; font-size: 13px; }
+  #hud table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #hud td { padding: 2px 0; }
+  #hud td:last-child { text-align: right; }
+  .badge { display: block; text-align: center; padding: 6px; border-radius: 6px; font-weight: 600; margin-top: 8px; font-size: 12.5px; }
+  .badge.unstable { background: #fde7e4; color: var(--bad); }
+  .badge.stable { background: #e2f4e9; color: var(--accent); }
+  .colorbar { height: 10px; border-radius: 3px; margin-top: 10px; }
+  .cb-labels { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  #st { right: 12px; bottom: 12px; width: 420px; height: 230px; padding: 8px; }
+  #st h2 { font-size: 12px; margin: 0 0 4px 4px; color: var(--muted); font-weight: 600; }
+  #stCanvas { width: 100%; height: calc(100% - 20px); display: block; }
+  #banner { left: 50%; top: 16px; transform: translateX(-50%); max-width: min(640px, calc(100% - 660px)); min-width: 320px; padding: 10px 16px; display: none; color: var(--bad); font-weight: 600; font-size: 13.5px; line-height: 1.4; }
+  #banner button { margin-left: 10px; }
+  #loading { left: 50%; top: 50%; transform: translate(-50%,-50%); padding: 16px 20px; font-size: 14px; }
+  @media (max-width: 900px) { #st { display: none; } #hud { top: auto; bottom: 12px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="loading" class="panel">Lade three.js …</div>
+
+<div id="controls" class="panel">
+  <h1>Phantomstau auf der Ringstraße</h1>
+  <div class="sub">Optimal-Velocity-Modell, explizites Euler-Verfahren (Sugiyama-Experiment)</div>
+
+  <div class="row">
+    <label>Zeitschritt Δt (Abtastrate) <span id="dtVal"></span></label>
+    <input id="dt" type="range" min="0" max="8" step="1">
+    <div class="hint">Wirkt sofort. Ab Δt ≈ 0,1 s kollidieren die Autos (numerischer Fehler).</div>
+  </div>
+
+  <div class="row">
+    <label>Reaktionszeit τ (Mittelwert) <span id="tauVal"></span></label>
+    <input id="tau" type="range" min="0.1" max="1.0" step="0.01">
+    <div class="hint">Sensitivität a = 1/τ. Wirkt sofort. Unter τ<sub>c</sub> ≈ 0,32 s kein Stau, ab ≈ 0,45 s Auffahrunfälle.</div>
+  </div>
+
+  <div class="row">
+    <label>Standardabweichung σ von τ <span id="sigmaVal"></span></label>
+    <input id="sigma" type="range" min="0" max="0.5" step="0.01">
+    <div class="hint">Jeder Fahrer bekommt τ<sub>n</sub> = τ + σ·z<sub>n</sub> mit z<sub>n</sub> ~ N(0, 1), mindestens 0,1 s.
+      Wirkt sofort; die Fahrer behalten ihren Typ.</div>
+  </div>
+
+  <div class="row">
+    <label>Anzahl Fahrzeuge N <span id="nVal"></span></label>
+    <input id="n" type="range" min="2" max="60" step="1">
+    <div class="hint">Startet die Simulation neu.</div>
+  </div>
+  <label class="check"><input id="keepDensity" type="checkbox"> Dichte konstant halten (L wächst mit N)</label>
+
+  <hr>
+
+  <div class="row">
+    <label>Simulationstempo <span id="speedVal"></span></label>
+    <input id="speed" type="range" min="1" max="40" step="1">
+  </div>
+  <div class="row">
+    <label>Seed der Anfangsstörung <span></span></label>
+    <input id="seed" type="number" value="0" min="0" step="1" style="width:100%; font:inherit; padding:4px 6px;">
+  </div>
+  <div class="row">
+    <label for="colorMode">Autos färben nach</label>
+    <select id="colorMode" style="width:100%; font:inherit; padding:4px 6px; margin-top:3px;">
+      <option value="speed">Geschwindigkeit</option>
+      <option value="tau">Reaktionszeit des Fahrers</option>
+      <option value="none">keine Färbung</option>
+    </select>
+  </div>
+
+  <div class="buttons">
+    <button id="play" class="primary">Pause</button>
+    <button id="reset">Neustart</button>
+    <button id="defaults">Standardwerte</button>
+  </div>
+
+  <hr>
+  <div style="font-size:13px; font-weight:600; margin-bottom:6px;">Kamera</div>
+  <div class="seg">
+    <button data-cam="orbit" class="active">Frei</button>
+    <button data-cam="top">Von oben</button>
+    <button data-cam="chase">Auto 0 folgen</button>
+  </div>
+</div>
+
+<div id="hud" class="panel">
+  <table>
+    <tr><td>Zeit t</td><td id="hT"></td></tr>
+    <tr><td>v<sub>min</sub> / v<sub>mittel</sub> / v<sub>max</sub></td><td id="hV"></td></tr>
+    <tr><td>Ringlänge L</td><td id="hL"></td></tr>
+    <tr><td>Dichte ρ</td><td id="hRho"></td></tr>
+    <tr><td>Gleichgewichtslücke s*</td><td id="hS"></td></tr>
+    <tr><td>Gleichgewichtsgeschw. v*</td><td id="hVs"></td></tr>
+    <tr><td>τ der Fahrer (min / mittel / max)</td><td id="hTau"></td></tr>
+    <tr><td>V′(s*) &nbsp;vs.&nbsp; a/2 <small>(mit τ)</small></td><td id="hStab"></td></tr>
+    <tr><td>kritische Reaktionszeit τ<sub>c</sub></td><td id="hTauC"></td></tr>
+    <tr><td>Rechenschritte / s</td><td id="hSteps"></td></tr>
+  </table>
+  <span id="badge" class="badge"></span>
+  <div id="cbTitle" style="font-size:11px; color:var(--muted); margin-top:10px;"></div>
+  <div id="colorbar" class="colorbar" style="margin-top:3px;"></div>
+  <div class="cb-labels" id="cbLabels"></div>
+</div>
+
+<div id="st" class="panel">
+  <h2>Weg-Zeit-Diagramm (letzte 120 s)</h2>
+  <canvas id="stCanvas"></canvas>
+</div>
+
+<div id="banner" class="panel"><span id="bannerText"></span><button id="bannerReset">Neustart</button></div>
+
+<script>
+  // three.js laden: lokal aus vendor/ (falls mit setup_offline.ps1 heruntergeladen),
+  // sonst vom CDN. Die Import-Map muss vor dem ersten Modul-Skript stehen.
+  (async () => {
+    if (location.protocol === 'file:') {
+      document.getElementById('loading').innerHTML =
+        'Bitte nicht per Doppelklick öffnen.<br>Starte <b>start.bat</b> im Ordner <code>web</code> ' +
+        'und öffne dann <b>http://phantomstau.localhost:8000</b>.';
+      return;
+    }
+    let base = 'https://cdn.jsdelivr.net/npm/three@0.170.0/';
+    try {
+      const r = await fetch('vendor/three/build/three.module.js', { method: 'HEAD' });
+      if (r.ok) base = 'vendor/three/';
+    } catch (e) { /* kein lokales vendor/ */ }
+    const im = document.createElement('script');
+    im.type = 'importmap';
+    im.textContent = JSON.stringify({ imports: {
+      'three': base + 'build/three.module.js',
+      'three/addons/': base + 'examples/jsm/',
+    } });
+    document.head.appendChild(im);
+    const main = document.createElement('script');
+    main.type = 'module';
+    main.src = 'main.js';
+    main.onerror = () => {
+      document.getElementById('loading').textContent =
+        'three.js konnte nicht geladen werden. Internetverbindung prüfen oder setup_offline.ps1 ausführen.';
+    };
+    document.body.appendChild(main);
+  })();
+</script>
+</body>
+</html>
